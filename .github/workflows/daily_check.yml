@@ -1,0 +1,33 @@
+name: Fund Monitor Daily Check
+
+on:
+  schedule:
+    # 每天 UTC 14:00 (北京时间 22:00) 自动运行
+    - cron: '0 14 * * *'
+  # 允许您在 GitHub 网页上手动点击按钮触发测试
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+
+    steps:
+    - name: Checkout code
+      uses: actions/checkout@v3
+
+    - name: Set up Python
+      uses: actions/setup-python@v4
+      with:
+        python-version: '3.9'
+
+    - name: Install dependencies
+      run: |
+        python -m pip install --upgrade pip
+        pip install -r requirements.txt
+
+    - name: Run Monitor Script
+      env:
+        # 这里引用 GitHub Secrets 中的 Key，确保安全
+        PUSH_KEY: ${{ secrets.PUSH_KEY }}
+      run: |
+        python monitor.py
