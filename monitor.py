@@ -16,17 +16,21 @@ ssl._create_default_https_context = ssl._create_unverified_context
 
 # ================= 配置区域 =================
 PORTFOLIO = {
-    "A500_Stock":   {"code": "022424", "shares": 12500, "name": "中证A500", "type": "fund"},
-    "Long_Bond":    {"code": "018285", "shares": 12500, "name": "30年国债", "type": "fund"},
-    "Gold":         {"code": "000216", "shares": 12500, "name": "黄金ETF", "type": "fund"},
-    "Cash":         {"code": "CASH",   "shares": 25000, "name": "余额宝/现金", "type": "cash"}
+    "A500_Stock":   {"code": "022424", "shares": 12500, "name": "A500", "type": "fund"}, # 改成英文名防乱码
+    "Long_Bond":    {"code": "018285", "shares": 12500, "name": "Bond30Y", "type": "fund"},
+    "Gold":         {"code": "000216", "shares": 12500, "name": "Gold", "type": "fund"},
+    "Cash":         {"code": "CASH",   "shares": 25000, "name": "Cash", "type": "cash"}
 }
 
 UPPER_LIMIT, LOWER_LIMIT = 0.30, 0.20
+
+# 从环境变量获取配置
 PUSH_KEY = os.environ.get("PUSH_KEY")
 EMAIL_SENDER = os.environ.get("EMAIL_SENDER")
 EMAIL_PASSWORD = os.environ.get("EMAIL_PASSWORD")
 EMAIL_RECEIVER = os.environ.get("EMAIL_RECEIVER")
+# 增加 SMTP 服务器配置，默认为 QQ，如果是 163 请在 Secrets 里配置 SMTP_SERVER 为 smtp.163.com
+SMTP_SERVER = os.environ.get("SMTP_SERVER", "smtp.qq.com") 
 
 # ================= 核心功能 =================
 
@@ -41,46 +45,54 @@ def get_fund_nav(fund_code):
         return None, None
 
 def create_pie_chart(data):
-    plt.rcParams['font.sans-serif'] = ['SimHei'] # 可能在Linux下失效，下文有处理
-    plt.rcParams['axes.unicode_minus'] = False
+    # GitHub Actions 环境没有 SimHei，强制使用默认英文字体，避免方框乱码
+    # 这里的 labels 我们已经改成了英文
     labels = [f"{k}\n({v:.1f}%)" for k, v in data.items()]
     plt.figure(figsize=(8, 6))
     plt.pie(data.values(), labels=labels, autopct='%1.1f%%', startangle=140, shadow=True)
-    plt.title(f"资产分布图 ({datetime.now().strftime('%Y-%m-%d')})")
+    plt.title(f"Portfolio Distribution ({datetime.now().strftime('%Y-%m-%d')})")
     plt.savefig("portfolio.png")
     plt.close()
 
 def send_all_notifs(title, content, chart_path=None):
     # 1. Server酱推送
     if PUSH_KEY:
-        requests.post(f"https://sctapi.ftqq.com/{PUSH_KEY}.send", data={"text": title, "desp": content})
+        print("正在发送Server酱推送...")
+        try:
+            requests.post(f"https://sctapi.ftqq.com/{PUSH_KEY}.send", data={"text": title, "desp": content})
+        except Exception as e:
+            print(f"Server酱发送失败: {e}")
     
     # 2. 邮件推送 (带附件)
-    if all([EMAIL_SENDER, EMAIL_PASSWORD, EMAIL_RECEIVER]):
-        msg = MIMEMultipart()
-        msg['Subject'] = Header(title, 'utf-8')
-        msg['From'] = EMAIL_SENDER
-        msg['To'] = EMAIL_RECEIVER
-        
-        # 邮件正文
-        msg.attach(MIMEText(content, 'markdown', 'utf-8'))
-        
-        # 附件图片
-        if chart_path and os.path.exists(chart_path):
-            with open(chart_path, 'rb') as f:
-                img_data = f.read()
-                img = MIMEImage(img_data)
-                img.add_header('Content-ID', '<portfolio_img>')
-                img.add_header('Content-Disposition', 'attachment', filename="portfolio.png")
-                msg.attach(img)
-        
-        try:
-            with smtplib.SMTP_SSL("smtp.qq.com", 465) as server: # 如用163请改smtp.163.com
-                server.login(EMAIL_SENDER, EMAIL_PASSWORD)
-                server.sendmail(EMAIL_SENDER, [EMAIL_RECEIVER], msg.as_string())
-            print("邮件发送成功")
-        except Exception as e:
-            print(f"邮件发送失败: {e}")
+    # 增加打印，方便排查为什么没发邮件
+    if not all([EMAIL_SENDER, EMAIL_PASSWORD, EMAIL_RECEIVER]):
+        print("⚠️ 警告：邮件配置缺失！请检查 Github Secrets 中是否配置了 SENDER, PASSWORD 和 RECEIVER。")
+        print(f"当前检测状态: Sender={'OK' if EMAIL_SENDER else 'Missing'}, Password={'OK' if EMAIL_PASSWORD else 'Missing'}, Receiver={'OK' if EMAIL_RECEIVER else 'Missing'}")
+        return
+
+    msg = MIMEMultipart()
+    msg['Subject'] = Header(title, 'utf-8')
+    msg['From'] = EMAIL_SENDER
+    msg['To'] = EMAIL_RECEIVER
+    
+    msg.attach(MIMEText(content, 'markdown', 'utf-8'))
+    
+    if chart_path and os.path.exists(chart_path):
+        with open(chart_path, 'rb') as f:
+            img_data = f.read()
+            img = MIMEImage(img_data)
+            img.add_header('Content-ID', '<portfolio_img>')
+            img.add_header('Content-Disposition', 'attachment', filename="portfolio.png")
+            msg.attach(img)
+    
+    try:
+        print(f"正在连接 SMTP 服务器: {SMTP_SERVER}...")
+        with smtplib.SMTP_SSL(SMTP_SERVER, 465) as server: 
+            server.login(EMAIL_SENDER, EMAIL_PASSWORD)
+            server.sendmail(EMAIL_SENDER, [EMAIL_RECEIVER], msg.as_string())
+        print("✅ 邮件发送成功！")
+    except Exception as e:
+        print(f"❌ 邮件发送失败: {e}")
 
 def main():
     total_val = 0
@@ -94,13 +106,19 @@ def main():
             item.update({'val': val, 'nav': nav})
             total_val += val
             results.append(item)
+        else:
+            print(f"⚠️ 跳过 {item['name']}，因为未获取到净值")
 
-    if total_val == 0: return
+    if total_val == 0: 
+        print("总资产为0，停止运行")
+        return
 
     # 逻辑分析
     chart_data = {}
     alert_msgs = []
-    md_table = "| 资产 | 市值 | 占比 | 净值 |\n| :--- | :--- | :--- | :--- |\n"
+    # 表格里用中文无所谓，因为 Markdown 纯文本支持中文
+    # 但 PORTFOLIO 里的 name 最好留英文给图表用
+    md_table = "| Asset | Val | Ratio | NAV |\n| :--- | :--- | :--- | :--- |\n"
     
     for item in results:
         ratio = item['val'] / total_val
@@ -113,8 +131,8 @@ def main():
     create_pie_chart(chart_data)
 
     # 组装消息
-    title = "【投资组合巡检】触发平衡提醒" if alert_msgs else "【投资组合巡检】今日状态正常"
-    full_md = f"## 总市值: {total_val:.2f}\n\n" + ("> " + "\n> ".join(alert_msgs) + "\n\n" if alert_msgs else "") + md_table
+    title = "【Portfolio Check】Rebalance Alert" if alert_msgs else "【Portfolio Check】Normal"
+    full_md = f"## Total: {total_val:.2f}\n\n" + ("> " + "\n> ".join(alert_msgs) + "\n\n" if alert_msgs else "") + md_table
     
     send_all_notifs(title, full_md, "portfolio.png")
 
