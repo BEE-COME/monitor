@@ -1,4 +1,7 @@
+import ssl
+ssl._create_default_https_context = ssl._create_unverified_context
 import akshare as ak
+
 import pandas as pd
 import requests
 from datetime import datetime
