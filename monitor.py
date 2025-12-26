@@ -1,15 +1,16 @@
-import ssl
-ssl._create_default_https_context = ssl._create_unverified_context
 import akshare as ak
-
 import pandas as pd
 import requests
-from datetime import datetime
 import os
+from datetime import datetime
+import ssl
+
+# 忽略SSL校验
+ssl._create_default_https_context = ssl._create_unverified_context
+
 # ================= 配置区域 =================
 
-# 1. 您的持仓配置 (请填入您实际买入的“份额”，不是金额)
-# 注意：现金/余额宝通常视为净值永远为 1
+# 份额请根据你实际买入后的确认份额填写
 PORTFOLIO = {
     "A500_Stock":   {"code": "022424", "shares": 12500, "name": "广发A500联接A", "type": "fund"},
     "Long_Bond":    {"code": "018285", "shares": 12500, "name": "鹏扬30年国债A", "type": "fund"},
@@ -17,82 +18,89 @@ PORTFOLIO = {
     "Cash":         {"code": "CASH",   "shares": 25000, "name": "余额宝/现金",   "type": "cash"}
 }
 
-# 2. 阈值设置
-UPPER_LIMIT = 0.30  # 30% 提醒卖出
-LOWER_LIMIT = 0.20  # 20% 提醒买入 (可选)
+UPPER_LIMIT = 0.30  
+LOWER_LIMIT = 0.20  
+PUSH_KEY = os.environ.get("PUSH_KEY") 
 
-# 3. 推送配置 (这里以 Server酱 为例，也可以换成钉钉机器人)
-# Server酱官网: https://sct.ftqq.com/
-# PUSH_KEY = "您的_SERVER酱_KEY" 
-PUSH_KEY = os.environ.get("PUSH_KEY")
 # ================= 核心逻辑 =================
 
 def get_fund_nav(fund_code):
     """获取基金最新净值"""
+    print(f"正在获取基金数据: {fund_code}")
     try:
-        # 使用 akshare 获取开放式基金实时数据
-        df = ak.fund_open_fund_info_em(fund=fund_code, indicator="单位净值走势")
-        # 获取最新一天的净值
-        latest_nav = float(df.iloc[-1]['单位净值'])
-        latest_date = df.iloc[-1]['净值日期']
-        return latest_nav, latest_date
+        # 修复点：参数名从 fund 改为 symbol
+        df = ak.fund_open_fund_info_em(symbol=fund_code, indicator="单位净值走势")
+        if df is not None and not df.empty:
+            latest_nav = float(df.iloc[-1]['单位净值'])
+            latest_date = df.iloc[-1]['净值日期']
+            return latest_nav, latest_date
+        return None, None
     except Exception as e:
         print(f"获取 {fund_code} 失败: {e}")
         return None, None
 
 def send_push(title, content):
-    """发送推送消息"""
+    if not PUSH_KEY:
+        print("未配置 PUSH_KEY，取消推送")
+        return
     url = f"https://sctapi.ftqq.com/{PUSH_KEY}.send"
     data = {"text": title, "desp": content}
     requests.post(url, data=data)
 
 def main():
     total_asset_value = 0
-    current_status = {}
+    valid_portfolio = []
     
     print(f"开始巡检: {datetime.now()}")
 
-    # 1. 获取数据并计算各项市值
+    # 1. 获取数据并计算市值
     for key, item in PORTFOLIO.items():
         if item['type'] == 'cash':
-            nav = 1.0
-            date = datetime.now().strftime("%Y-%m-%d")
+            nav, date = 1.0, datetime.now().strftime("%Y-%m-%d")
         else:
             nav, date = get_fund_nav(item['code'])
-            if nav is None: continue
         
-        market_value = nav * item['shares']
-        PORTFOLIO[key]['current_value'] = market_value
-        PORTFOLIO[key]['nav'] = nav
-        PORTFOLIO[key]['date'] = date
-        total_asset_value += market_value
+        if nav is not None:
+            market_value = nav * item['shares']
+            item['current_value'] = market_value
+            item['nav'] = nav
+            item['date'] = date
+            total_asset_value += market_value
+            valid_portfolio.append(item)
+        else:
+            print(f"警告：无法获取 {item['name']} 的数据，跳过该项计算")
+
+    if total_asset_value == 0:
+        print("所有资产数据获取失败，退出。")
+        return
 
     # 2. 计算占比并检查报警
     alert_messages = []
-    summary_text = f"当前总资产: {total_asset_value:.2f} 元\n\n"
+    summary_list = []
 
-    for key, item in PORTFOLIO.items():
+    for item in valid_portfolio:
         ratio = item['current_value'] / total_asset_value
         ratio_percent = ratio * 100
         
-        # 记录状态
-        line = f"[{item['name']}] 市值:{item['current_value']:.0f} | 占比:{ratio_percent:.2f}%"
-        print(line)
-        summary_text += line + "\n"
+        status_line = f"- **{item['name']}**: 占比 {ratio_percent:.2f}% (市值:{item['current_value']:.0f})"
+        summary_list.append(status_line)
 
-        # 检查阈值
         if ratio > UPPER_LIMIT:
-            alert_messages.append(f"⚠️【卖出警告】{item['name']} 占比已达 {ratio_percent:.2f}%，超过30%！请考虑再平衡。")
+            alert_messages.append(f"🚩 **卖出预警**: {item['name']} 占比已达 {ratio_percent:.2f}%")
         elif ratio < LOWER_LIMIT:
-            alert_messages.append(f"🔵【抄底提示】{item['name']} 占比仅为 {ratio_percent:.2f}%，低于20%！")
+            alert_messages.append(f"🔵 **买入提示**: {item['name']} 占比仅为 {ratio_percent:.2f}%")
 
-    # 3. 只有触发阈值时才推送 (或者每周五强制推送一次月报)
+    # 3. 结果汇总与推送
+    summary_text = f"### 总资产: {total_asset_value:.2f} 元\n\n" + "\n".join(summary_list)
+    
     if alert_messages:
-        final_push_text = "\n".join(alert_messages) + "\n\n" + "-"*20 + "\n" + summary_text
-        print("触发报警，正在推送...")
-        send_push("投资组合偏离预警", final_push_text)
+        full_content = "## 资产偏离预警\n" + "\n".join(alert_messages) + "\n\n---\n" + summary_text
+        print("触发阈值，发送推送...")
+        send_push("投资组合提醒", full_content)
     else:
-        print("一切正常，无需打扰。")
+        print("状态正常，无需提醒。")
+        # 调试用：如果想每天都收到报告，可以取消下面这行的注释
+        # send_push("每日投资巡检", summary_text)
 
 if __name__ == "__main__":
     main()
