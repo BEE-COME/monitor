@@ -4,6 +4,10 @@ import requests
 import os
 from datetime import datetime
 import ssl
+import smtplib
+from email.mime.text import MIMEText
+from email.header import Header
+
 
 # 忽略SSL校验
 ssl._create_default_https_context = ssl._create_unverified_context
@@ -24,6 +28,31 @@ PUSH_KEY = os.environ.get("PUSH_KEY")
 
 # ================= 核心逻辑 =================
 
+def send_email(subject, content):
+    # 配置信息（建议通过 GitHub Secrets 传入）
+    smtp_server = "smtp.qq.com"  # 如果用163就改 smtp.163.com
+    smtp_port = 465
+    sender = os.environ.get("EMAIL_SENDER")     # 你的发件箱
+    password = os.environ.get("EMAIL_PASSWORD") # 邮箱授权码（非登录密码）
+    receiver = os.environ.get("EMAIL_RECEIVER") # 你的收件箱
+
+    if not all([sender, password, receiver]):
+        print("邮件配置不全，跳过发送")
+        return
+
+    message = MIMEText(content, 'markdown', 'utf-8') # 支持Markdown格式
+    message['From'] = sender
+    message['To'] = receiver
+    message['Subject'] = Header(subject, 'utf-8')
+
+    try:
+        with smtplib.SMTP_SSL(smtp_server, smtp_port) as server:
+            server.login(sender, password)
+            server.sendmail(sender, [receiver], message.as_string())
+        print("邮件推送成功")
+    except Exception as e:
+        print(f"邮件推送失败: {e}")
+        
 def get_fund_nav(fund_code):
     """获取基金最新净值"""
     print(f"正在获取基金数据: {fund_code}")
@@ -97,10 +126,11 @@ def main():
         full_content = "## 资产偏离预警\n" + "\n".join(alert_messages) + "\n\n---\n" + summary_text
         print("触发阈值，发送推送...")
         send_push("投资组合提醒", full_content)
+        send_email("投资组合提醒", full_content)
     else:
         print("状态正常，无需提醒。")
         # 调试用：如果想每天都收到报告，可以取消下面这行的注释
         send_push("每日投资巡检", summary_text)
-
+        send_email("每日投资巡检", summary_text)
 if __name__ == "__main__":
     main()
