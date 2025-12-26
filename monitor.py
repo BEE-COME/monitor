@@ -100,7 +100,7 @@ def main():
     else:
         print("状态正常，无需提醒。")
         # 调试用：如果想每天都收到报告，可以取消下面这行的注释
-        # send_push("每日投资巡检", summary_text)
+        send_push("每日投资巡检", summary_text)
 
 if __name__ == "__main__":
     main()
