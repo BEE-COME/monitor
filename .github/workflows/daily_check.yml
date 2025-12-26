@@ -28,6 +28,11 @@ jobs:
     - name: Run Monitor Script
       env:
         # 这里引用 GitHub Secrets 中的 Key，确保安全
+        # 这里必须把 Repository Secrets 显式映射给环境变量
         PUSH_KEY: ${{ secrets.PUSH_KEY }}
+        EMAIL_SENDER: ${{ secrets.EMAIL_SENDER }}    # 👈 加上这行
+        EMAIL_PASSWORD: ${{ secrets.EMAIL_PASSWORD }} # 👈 加上这行
+        EMAIL_RECEIVER: ${{ secrets.EMAIL_RECEIVER }} # 👈 加上这行
+        SMTP_SERVER: smtp.qq.com                      # 如果用QQ邮箱，直接写死或用变量皆可
       run: |
         python monitor.py
