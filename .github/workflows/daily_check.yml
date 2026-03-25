@@ -3,7 +3,7 @@ name: Fund Monitor Daily Check
 on:
   schedule:
     # 每天 UTC 14:00 (北京时间 22:00) 自动运行
-    - cron: '0 14 * * *'
+    - cron: '30 6 * * *'  # 每天 UTC 06:30 (北京时间 14:30)
   # 允许您在 GitHub 网页上手动点击按钮触发测试
   workflow_dispatch:
 
