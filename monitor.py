@@ -2,20 +2,19 @@
 # -*- coding: utf-8 -*-
 
 """
-AI Token 经济定投量化监控脚本（生产优化版）
+AI Token 定投量化监控系统（稳定增强版）
 
 优化内容：
-1. 删除模拟数据
-2. 数据获取失败明确显示“未找到”
-3. 增强异常处理
-4. 统一数据获取入口
-5. 增加日志系统
-6. 增加 requests 重试机制
-7. 防止报告生成崩溃
-8. GitHub Actions 友好
+- 使用东方财富ETF接口（稳定）
+- 删除模拟数据
+- 数据缺失明确显示
+- 完整日志
+- requests重试机制
+- GitHub Actions稳定运行
+- 不再依赖失效的新浪ETF接口
 
-运行环境:
-pip install akshare pandas numpy requests
+安装:
+pip install --upgrade akshare pandas requests numpy
 """
 
 import os
@@ -32,6 +31,7 @@ import requests
 from email.mime.text import MIMEText
 from email.mime.multipart import MIMEMultipart
 from email.header import Header
+
 from requests.adapters import HTTPAdapter
 from urllib3.util.retry import Retry
 
@@ -68,49 +68,42 @@ PUSH_KEY = os.environ.get("PUSH_KEY", "")
 ETF_CONFIG = {
     "人工智能ETF": {
         "code": "515070",
-        "index_code": "931071",
         "weight": 0.25,
         "layer": "核心"
     },
 
     "科创50ETF": {
         "code": "588000",
-        "index_code": "000688",
         "weight": 0.15,
         "layer": "核心"
     },
 
     "通信ETF": {
         "code": "515880",
-        "index_code": "931160",
         "weight": 0.15,
         "layer": "卫星一"
     },
 
     "半导体ETF": {
         "code": "512480",
-        "index_code": "931865",
         "weight": 0.15,
         "layer": "卫星一"
     },
 
     "机器人ETF": {
         "code": "562500",
-        "index_code": "H30590",
         "weight": 0.15,
         "layer": "卫星二"
     },
 
     "消费电子ETF": {
         "code": "561600",
-        "index_code": "931497",
         "weight": 0.05,
         "layer": "卫星二"
     },
 
     "电力ETF": {
         "code": "159611",
-        "index_code": "931746",
         "weight": 0.10,
         "layer": "卫星三"
     },
@@ -121,15 +114,17 @@ ETF_CONFIG = {
 # =========================================================
 
 MONTHLY_REGULAR_INVEST = 4500
+
 RESERVE_FUND = 3000
 
 BOLL_PERIOD = 20
+
 BOLL_STD = 2
 
 MA_LONG = 250
 
 # =========================================================
-# Requests Session
+# requests session
 # =========================================================
 
 session = requests.Session()
@@ -146,129 +141,41 @@ session.mount("https://", adapter)
 session.mount("http://", adapter)
 
 # =========================================================
-# 数据处理
+# 获取ETF数据（东方财富）
 # =========================================================
 
-def standardize_columns(df: pd.DataFrame, mapping: dict):
-
-    if df is None or df.empty:
-        return None
+def fetch_etf_data(symbol: str):
 
     try:
 
-        df = df.rename(columns=mapping)
+        logger.info(f"获取ETF数据: {symbol}")
 
-        required_columns = [
-            "date",
-            "open",
-            "high",
-            "low",
-            "close",
-            "volume"
-        ]
-
-        missing = [c for c in required_columns if c not in df.columns]
-
-        if missing:
-            logger.warning(f"缺少字段: {missing}")
-            return None
-
-        df["date"] = pd.to_datetime(df["date"])
-
-        df = (
-            df[required_columns]
-            .dropna()
-            .drop_duplicates()
-            .sort_values("date")
-            .set_index("date")
+        df = ak.fund_etf_hist_em(
+            symbol=symbol,
+            period="daily",
+            start_date="20200101",
+            end_date="20500101",
+            adjust="qfq"
         )
 
-        return df
+        if df is None or df.empty:
 
-    except Exception as e:
-
-        logger.exception(f"标准化数据失败: {e}")
-
-        return None
-
-
-def fetch_market_data(symbol: str, data_type: str = "etf"):
-
-    try:
-
-        # =====================================================
-        # ETF
-        # =====================================================
-
-        if data_type == "etf":
-
-            logger.info(f"获取ETF数据: {symbol}")
-
-            df = ak.fund_etf_hist_em(
-                symbol=symbol,
-                period="daily",
-                start_date="20200101",
-                end_date="20500101",
-                adjust="qfq"
-            )
-
-            if df is None or df.empty:
-
-                logger.error(f"{symbol} ETF数据为空")
-
-                return None
-
-            logger.info(f"{symbol} ETF获取成功: {len(df)}条")
-
-            df = df.rename(columns={
-                "日期": "date",
-                "开盘": "open",
-                "收盘": "close",
-                "最高": "high",
-                "最低": "low",
-                "成交量": "volume"
-            })
-
-        # =====================================================
-        # INDEX
-        # =====================================================
-
-        elif data_type == "index":
-
-            logger.info(f"获取指数数据: {symbol}")
-
-            df = ak.index_zh_a_hist(
-                symbol=symbol,
-                period="daily",
-                start_date="20200101"
-            )
-
-            if df is None or df.empty:
-
-                logger.error(f"{symbol} 指数数据为空")
-
-                return None
-
-            logger.info(f"{symbol} 指数获取成功: {len(df)}条")
-
-            df = df.rename(columns={
-                "日期": "date",
-                "开盘": "open",
-                "收盘": "close",
-                "最高": "high",
-                "最低": "low",
-                "成交量": "volume"
-            })
-
-        else:
-
-            logger.error(f"未知数据类型: {data_type}")
+            logger.error(f"{symbol} 数据为空")
 
             return None
 
-        # =====================================================
-        # 标准化
-        # =====================================================
+        logger.info(f"{symbol} 获取成功: {len(df)}条")
+
+        logger.info(df.tail(2))
+
+        df = df.rename(columns={
+            "日期": "date",
+            "开盘": "open",
+            "收盘": "close",
+            "最高": "high",
+            "最低": "low",
+            "成交量": "volume"
+        })
 
         required_columns = [
             "date",
@@ -314,6 +221,11 @@ def fetch_market_data(symbol: str, data_type: str = "etf"):
 # 技术指标
 # =========================================================
 
+def calculate_ma(data: pd.DataFrame, period: int):
+
+    return data["close"].rolling(period).mean()
+
+
 def calculate_bollinger_bands(data: pd.DataFrame):
 
     close = data["close"]
@@ -327,11 +239,6 @@ def calculate_bollinger_bands(data: pd.DataFrame):
         "middle": middle,
         "lower": middle - BOLL_STD * std
     }
-
-
-def calculate_ma(data: pd.DataFrame, period: int):
-
-    return data["close"].rolling(period).mean()
 
 
 def get_weekly_data(daily_data: pd.DataFrame):
@@ -350,7 +257,7 @@ def get_weekly_data(daily_data: pd.DataFrame):
     )
 
 # =========================================================
-# 估值
+# PE估值（临时）
 # =========================================================
 
 def get_pe_percentile(name: str):
@@ -371,23 +278,13 @@ def get_pe_percentile(name: str):
 # ETF分析
 # =========================================================
 
-def analyze_etf(name, code, index_code, weight, layer):
+def analyze_etf(name, code, weight, layer):
 
-    daily_data = fetch_market_data(code, "etf")
-
-    data_source = "ETF"
+    daily_data = fetch_etf_data(code)
 
     if daily_data is None or len(daily_data) < 300:
 
-        logger.warning(f"{name} ETF数据不足，尝试指数数据")
-
-        daily_data = fetch_market_data(index_code, "index")
-
-        data_source = "INDEX"
-
-    if daily_data is None or len(daily_data) < 300:
-
-        logger.error(f"{name} 无可用数据")
+        logger.error(f"{name} 数据不足")
 
         return {
             "status": "NOT_FOUND",
@@ -410,12 +307,13 @@ def analyze_etf(name, code, index_code, weight, layer):
         current_ma250 = ma250.iloc[-1]
 
         boll_upper = boll["upper"].iloc[-1]
+
         boll_middle = boll["middle"].iloc[-1]
+
         boll_lower = boll["lower"].iloc[-1]
 
         return {
             "status": "OK",
-            "data_source": data_source,
 
             "name": name,
             "code": code,
@@ -426,11 +324,8 @@ def analyze_etf(name, code, index_code, weight, layer):
 
             "ma250": round(current_ma250, 3),
 
-            "boll_upper": round(boll_upper, 3),
-            "boll_middle": round(boll_middle, 3),
-            "boll_lower": round(boll_lower, 3),
-
-            "below_ma250": current_price < current_ma250,
+            "below_ma250":
+                current_price < current_ma250,
 
             "near_lower_band":
                 current_price <= boll_lower * 1.02,
@@ -438,7 +333,8 @@ def analyze_etf(name, code, index_code, weight, layer):
             "near_upper_band":
                 current_price >= boll_upper * 0.98,
 
-            "pe_percentile": get_pe_percentile(name),
+            "pe_percentile":
+                get_pe_percentile(name),
 
             "latest_date":
                 daily_data.index[-1].strftime("%Y-%m-%d")
@@ -449,7 +345,7 @@ def analyze_etf(name, code, index_code, weight, layer):
         logger.exception(f"{name} 分析失败: {e}")
 
         return {
-            "status": "ANALYZE_ERROR",
+            "status": "ERROR",
             "name": name,
             "code": code,
             "weight": weight,
@@ -457,7 +353,7 @@ def analyze_etf(name, code, index_code, weight, layer):
         }
 
 # =========================================================
-# 信号生成
+# 生成信号
 # =========================================================
 
 def generate_signal(analysis):
@@ -484,6 +380,7 @@ def generate_signal(analysis):
 
     base_amount = MONTHLY_REGULAR_INVEST * weight
 
+    # 红色警报
     if near_lower_band and below_ma250:
 
         signal_type = "🔴 红色警报"
@@ -492,8 +389,9 @@ def generate_signal(analysis):
 
         invest_amount = base_amount + extra
 
-        action = "触发暴力加仓"
+        action = "暴力加仓"
 
+    # 高位止盈
     elif near_upper_band and pe_percentile > 80:
 
         signal_type = "🟡 高位预警"
@@ -504,6 +402,7 @@ def generate_signal(analysis):
 
         action = "止盈"
 
+    # 年线下加仓
     elif below_ma250:
 
         signal_type = "🟠 逢低加仓"
@@ -512,8 +411,9 @@ def generate_signal(analysis):
 
         invest_amount = base_amount + extra
 
-        action = "年线下方加仓"
+        action = "年线下加仓"
 
+    # 常规
     else:
 
         signal_type = "🟢 常规状态"
@@ -536,7 +436,7 @@ def generate_signal(analysis):
     }
 
 # =========================================================
-# 邮件
+# 邮件发送
 # =========================================================
 
 def send_email(title: str, html_content: str):
@@ -546,22 +446,24 @@ def send_email(title: str, html_content: str):
         EMAIL_PASSWORD,
         EMAIL_RECEIVER
     ]):
+
         logger.warning("邮件配置缺失")
+
         return False
 
-    msg = MIMEMultipart()
-
-    msg["Subject"] = Header(title, "utf-8")
-
-    msg["From"] = EMAIL_SENDER
-
-    msg["To"] = EMAIL_RECEIVER
-
-    msg.attach(
-        MIMEText(html_content, "html", "utf-8")
-    )
-
     try:
+
+        msg = MIMEMultipart()
+
+        msg["Subject"] = Header(title, "utf-8")
+
+        msg["From"] = EMAIL_SENDER
+
+        msg["To"] = EMAIL_RECEIVER
+
+        msg.attach(
+            MIMEText(html_content, "html", "utf-8")
+        )
 
         with smtplib.SMTP_SSL(SMTP_SERVER, 465) as server:
 
@@ -615,11 +517,11 @@ def send_wechat(title: str, md_content: str):
 
             return True
 
-        logger.error(f"微信推送失败: {resp.text}")
+        logger.error(resp.text)
 
     except Exception as e:
 
-        logger.exception(f"微信推送异常: {e}")
+        logger.exception(f"微信推送失败: {e}")
 
     return False
 
@@ -629,7 +531,7 @@ def send_wechat(title: str, md_content: str):
 
 def main():
 
-    logger.info("开始分析")
+    logger.info("开始ETF分析")
 
     analyses = []
 
@@ -639,18 +541,13 @@ def main():
 
     total_extra = 0
 
-    # =====================================================
-    # 分析ETF
-    # =====================================================
-
     for name, config in ETF_CONFIG.items():
 
-        logger.info(f"分析 {name}")
+        logger.info(f"分析: {name}")
 
         analysis = analyze_etf(
             name=name,
             code=config["code"],
-            index_code=config["index_code"],
             weight=config["weight"],
             layer=config["layer"]
         )
@@ -679,23 +576,19 @@ def main():
         total_extra += signal["extra_amount"]
 
     # =====================================================
-    # 生成Markdown
+    # Markdown
     # =====================================================
 
     date_str = datetime.now().strftime("%Y-%m-%d")
 
     md_content = f"""## AI Token 定投日报
 
-**日期**: {date_str}
-
-**资金预算**:
-常规 {MONTHLY_REGULAR_INVEST}元
-机动 {RESERVE_FUND}元
+日期: {date_str}
 
 ---
 
-| 标的 | 层级 | 权重 | 价格 | 年线状态 | 信号 | 投入金额 |
-|------|------|------|------|----------|------|----------|
+| 标的 | 层级 | 权重 | 当前价格 | 状态 | 信号 | 投入 |
+|------|------|------|------|------|------|------|
 """
 
     for item in analyses:
@@ -710,8 +603,10 @@ def main():
                 f"| {a['name']} | "
                 f"{a['layer']} | "
                 f"{a['weight']*100:.0f}% | "
-                f"未找到 | - | "
-                f"⚫ 数据缺失 | 0元 |\n"
+                f"未找到 | "
+                f"数据缺失 | "
+                f"⚫ | "
+                f"0元 |\n"
             )
 
             continue
@@ -736,12 +631,11 @@ def main():
 
 ---
 
-## 资金汇总
+## 资金统计
 
-- 常规资金: {total_regular:,.0f}元
+- 常规定投: {total_regular:,.0f}元
 - 机动资金: {total_extra:,.0f}元
-- 本月合计: {total_regular + total_extra:,.0f}元
-- 剩余机动资金: {RESERVE_FUND - total_extra:,.0f}元
+- 总投入: {total_regular + total_extra:,.0f}元
 
 ---
 
@@ -754,15 +648,13 @@ def main():
 
     html_content = f"""
     <html>
-    <body style="font-family:sans-serif;">
+    <body style="font-family:sans-serif">
 
     <h1>AI Token 定投日报</h1>
 
-    <p>
-    日期: {date_str}
-    </p>
+    <p>{date_str}</p>
 
-    <table border="1" cellpadding="8" cellspacing="0">
+    <table border="1" cellpadding="8">
 
         <tr>
             <th>标的</th>
@@ -815,41 +707,19 @@ def main():
         </tr>
         """
 
-    html_content += f"""
+    html_content += """
     </table>
-
-    <h2>资金汇总</h2>
-
-    <ul>
-        <li>常规资金: {total_regular:,.0f}元</li>
-        <li>机动资金: {total_extra:,.0f}元</li>
-        <li>总投入: {total_regular + total_extra:,.0f}元</li>
-    </ul>
-
     </body>
     </html>
     """
 
-    # =====================================================
-    # 推送
-    # =====================================================
-
     title = f"AI定投日报 ({date_str})"
-
-    if alert_signals:
-
-        title = (
-            f"⚠️ {len(alert_signals)}个信号 "
-            f"- AI定投日报 ({date_str})"
-        )
 
     send_wechat(title, md_content)
 
     send_email(title, html_content)
 
     logger.info("分析完成")
-
-    return analyses
 
 # =========================================================
 # 启动
