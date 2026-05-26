@@ -196,20 +196,42 @@ def fetch_market_data(symbol: str, data_type: str = "etf"):
 
     try:
 
+        # =====================================================
+        # ETF
+        # =====================================================
+
         if data_type == "etf":
 
             logger.info(f"获取ETF数据: {symbol}")
 
-            df = ak.fund_etf_hist_sina(symbol=symbol)
+            df = ak.fund_etf_hist_em(
+                symbol=symbol,
+                period="daily",
+                start_date="20200101",
+                end_date="20500101",
+                adjust="qfq"
+            )
 
-            return standardize_columns(df, {
-                "date": "date",
-                "open": "open",
-                "high": "high",
-                "low": "low",
-                "close": "close",
-                "volume": "volume"
+            if df is None or df.empty:
+
+                logger.error(f"{symbol} ETF数据为空")
+
+                return None
+
+            logger.info(f"{symbol} ETF获取成功: {len(df)}条")
+
+            df = df.rename(columns={
+                "日期": "date",
+                "开盘": "open",
+                "收盘": "close",
+                "最高": "high",
+                "最低": "low",
+                "成交量": "volume"
             })
+
+        # =====================================================
+        # INDEX
+        # =====================================================
 
         elif data_type == "index":
 
@@ -221,20 +243,72 @@ def fetch_market_data(symbol: str, data_type: str = "etf"):
                 start_date="20200101"
             )
 
-            return standardize_columns(df, {
+            if df is None or df.empty:
+
+                logger.error(f"{symbol} 指数数据为空")
+
+                return None
+
+            logger.info(f"{symbol} 指数获取成功: {len(df)}条")
+
+            df = df.rename(columns={
                 "日期": "date",
                 "开盘": "open",
+                "收盘": "close",
                 "最高": "high",
                 "最低": "low",
-                "收盘": "close",
                 "成交量": "volume"
             })
 
+        else:
+
+            logger.error(f"未知数据类型: {data_type}")
+
+            return None
+
+        # =====================================================
+        # 标准化
+        # =====================================================
+
+        required_columns = [
+            "date",
+            "open",
+            "high",
+            "low",
+            "close",
+            "volume"
+        ]
+
+        missing = [
+            c for c in required_columns
+            if c not in df.columns
+        ]
+
+        if missing:
+
+            logger.error(f"{symbol} 缺少字段: {missing}")
+
+            logger.error(f"当前字段: {df.columns.tolist()}")
+
+            return None
+
+        df["date"] = pd.to_datetime(df["date"])
+
+        df = (
+            df[required_columns]
+            .dropna()
+            .drop_duplicates()
+            .sort_values("date")
+            .set_index("date")
+        )
+
+        return df
+
     except Exception as e:
 
-        logger.exception(f"{symbol} 数据获取失败: {e}")
+        logger.exception(f"{symbol} 获取失败: {e}")
 
-    return None
+        return None
 
 # =========================================================
 # 技术指标
