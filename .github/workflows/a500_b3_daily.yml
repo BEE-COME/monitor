@@ -1,0 +1,68 @@
+name: A500 B3 Daily Scan
+
+on:
+  schedule:
+    # 工作日（周一至周五）UTC 10:17 = 北京时间 18:17（避开整点高峰，收盘数据已稳定）
+    - cron: '17 10 * * 1-5'
+  # 允许在 GitHub 网页 Actions 页面手动触发测试
+  workflow_dispatch:
+    inputs:
+      source:
+        description: '数据源（sina / yahoo）'
+        required: false
+        default: 'sina'
+        type: choice
+        options:
+          - sina
+          - yahoo
+      pen:
+        description: '成笔口径（old 老笔 / new 新笔）'
+        required: false
+        default: 'old'
+        type: choice
+        options:
+          - old
+          - new
+
+jobs:
+  scan-and-notify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt xlrd
+
+      - name: Run CSI A500 3rd-Buy scan
+        run: |
+          python tools/scan_a500_b3.py --source "${{ inputs.source || 'sina' }}" --pen "${{ inputs.pen || 'old' }}" --workers 8
+
+      - name: Send email digest
+        env:
+          # 与 BEE-COME/monitor 保持一致的 Secrets 命名
+          EMAIL_SENDER: ${{ secrets.EMAIL_SENDER }}
+          EMAIL_PASSWORD: ${{ secrets.EMAIL_PASSWORD }}
+          EMAIL_RECEIVER: ${{ secrets.EMAIL_RECEIVER }}
+          SMTP_SERVER: ${{ vars.SMTP_SERVER || 'smtp.qq.com' }}
+        run: |
+          python tools/notify_a500_b3.py
+
+      - name: Upload scan report artifacts
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: a500-b3-report
+          path: |
+            out/a500_b3_report.md
+            out/a500_b3_report.json
+          retention-days: 30
