@@ -28,7 +28,8 @@ from email.mime.application import MIMEApplication
 REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, REPO)
 
-from config import OUT
+OUT = os.environ.get("CHANLUN_OUT") or os.path.join(REPO, "out")
+os.makedirs(OUT, exist_ok=True)
 
 EMAIL_SENDER = os.environ.get("EMAIL_SENDER", "").strip()
 EMAIL_PASSWORD = os.environ.get("EMAIL_PASSWORD", "").strip()

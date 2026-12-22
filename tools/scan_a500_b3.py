@@ -33,7 +33,8 @@ from concurrent.futures import ThreadPoolExecutor, as_completed
 REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, REPO)
 
-from config import OUT
+OUT = os.environ.get("CHANLUN_OUT") or os.path.join(REPO, "out")
+os.makedirs(OUT, exist_ok=True)
 from core.analyze import analyze
 from core.signals import signals as calc_signals
 
