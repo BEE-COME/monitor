@@ -83,6 +83,24 @@ def fetch_constituents(refresh=False):
     return items
 
 
+# 紧扣中证A500扫描主线整理的 ETF 观察池（按新浪财经国内源 + 近20日流动性精选）
+ETF_POOL = [
+    {"tier_group": "底座宽基", "code": "159338", "exch": "SZ", "symbol": "159338.SZ", "name": "中证A500ETF(国泰)"},
+    {"tier_group": "第一梯队·红利与细分", "code": "512890", "exch": "SH", "symbol": "512890.SH", "name": "红利低波ETF(华泰柏瑞)"},
+    {"tier_group": "第一梯队·红利与细分", "code": "510880", "exch": "SH", "symbol": "510880.SH", "name": "红利ETF(华泰柏瑞)"},
+    {"tier_group": "第一梯队·红利与细分", "code": "512800", "exch": "SH", "symbol": "512800.SH", "name": "银行ETF(华宝)"},
+    {"tier_group": "第一梯队·红利与细分", "code": "515220", "exch": "SH", "symbol": "515220.SH", "name": "煤炭ETF(国泰)"},
+    {"tier_group": "第一梯队·红利与细分", "code": "159870", "exch": "SZ", "symbol": "159870.SZ", "name": "化工ETF(鹏华)"},
+    {"tier_group": "第一梯队·红利与细分", "code": "159930", "exch": "SZ", "symbol": "159930.SZ", "name": "能源ETF(汇添富)"},
+    {"tier_group": "第一梯队·红利与细分", "code": "159662", "exch": "SZ", "symbol": "159662.SZ", "name": "交运ETF(南方)"},
+    {"tier_group": "第二梯队·制造与医药", "code": "159611", "exch": "SZ", "symbol": "159611.SZ", "name": "电力ETF(广发)"},
+    {"tier_group": "第二梯队·制造与医药", "code": "159326", "exch": "SZ", "symbol": "159326.SZ", "name": "电网设备ETF(华夏)"},
+    {"tier_group": "第二梯队·制造与医药", "code": "512010", "exch": "SH", "symbol": "512010.SH", "name": "医药ETF(易方达)"},
+    {"tier_group": "第二梯队·制造与医药", "code": "560280", "exch": "SH", "symbol": "560280.SH", "name": "工程机械ETF(广发)"},
+    {"tier_group": "第二梯队·制造与医药", "code": "560080", "exch": "SH", "symbol": "560080.SH", "name": "中药ETF(汇添富)"},
+]
+
+
 def fetch_bars_sina(code, exch, datalen=480):
     prefix = "sh" if exch == "SH" else "sz"
     url = (
@@ -104,6 +122,7 @@ def fetch_bars_sina(code, exch, datalen=480):
             "h": float(d["high"]),
             "l": float(d["low"]),
             "c": float(d["close"]),
+            "v": float(d.get("volume", 0) or 0),
         })
     return bars
 
@@ -147,13 +166,14 @@ def load_bars(code, exch, source="sina", refresh=False):
     return bars
 
 
-def analyze_one(item, source, pen, max_dist, recent_days, refresh):
+def analyze_one(item, source, pen, max_dist, recent_days, refresh, tick=0.01):
     code, name, exch, symbol = item["code"], item["name"], item["exch"], item["symbol"]
+    dec = 3 if tick < 0.01 else 2
     try:
         bars = load_bars(code, exch, source=source, refresh=refresh)
         if len(bars) < 80:
             return {"symbol": symbol, "name": name, "error": f"K线不足({len(bars)})"}
-        r = analyze(bars, tick=0.01, pen=pen)
+        r = analyze(bars, tick=tick, pen=pen)
         sig_seg = calc_signals(r, level="seg")
         sig_pen = calc_signals(r, level="pen")
     except Exception as e:
@@ -162,6 +182,13 @@ def analyze_one(item, source, pen, max_dist, recent_days, refresh):
     close = bars[-1]["c"]
     last_date = fmt_date(bars[-1]["t"])
     cutoff_ms = bars[-1]["t"] - recent_days * 86400 * 1000
+
+    # 近 20 日日均成交额（亿元，仅当源含 volume 时计算）
+    recent_20 = bars[-20:]
+    if any(b.get("v", 0) > 0 for b in recent_20):
+        avg_amt_yi = round(sum(b["c"] * b.get("v", 0) for b in recent_20) / len(recent_20) / 1e8, 2)
+    else:
+        avg_amt_yi = None
 
     last_seg = r["segs"][-1] if r["segs"] else None
     seg_dir = last_seg["dir"] if last_seg else "none"
@@ -181,7 +208,7 @@ def analyze_one(item, source, pen, max_dist, recent_days, refresh):
                 recent_b3.append({
                     "level": lv,
                     "date": fmt_date(bars[s["bar"]]["t"]),
-                    "price": round(s["price"], 2),
+                    "price": round(s["price"], dec),
                     "confirmed": bool(s.get("confirmed")),
                 })
 
@@ -199,23 +226,27 @@ def analyze_one(item, source, pen, max_dist, recent_days, refresh):
     # 额外检查：大级别段中枢也刚站上（共振加分）
     both_above = bool(dist_sc is not None and dist_pc is not None and dist_sc >= 0 and dist_pc >= 0)
 
-    return {
+    out = {
         "symbol": symbol,
         "name": name,
         "date": last_date,
-        "close": round(close, 2),
+        "close": round(close, dec),
         "n_bars": len(bars),
         "seg_dir": seg_dir,
-        "sc_zd": round(sc["ZD"], 2) if sc else None,
-        "sc_zg": round(sc_zg, 2) if sc_zg else None,
+        "sc_zd": round(sc["ZD"], dec) if sc else None,
+        "sc_zg": round(sc_zg, dec) if sc_zg else None,
         "dist_sc": round(dist_sc, 2) if dist_sc is not None else None,
-        "pc_zd": round(pc["ZD"], 2) if pc else None,
-        "pc_zg": round(pc_zg, 2) if pc_zg else None,
+        "pc_zd": round(pc["ZD"], dec) if pc else None,
+        "pc_zg": round(pc_zg, dec) if pc_zg else None,
         "dist_pc": round(dist_pc, 2) if dist_pc is not None else None,
         "both_above": both_above,
         "recent_b3": recent_b3,
         "tier": tier,
+        "avg_amt_yi": avg_amt_yi,
     }
+    if "tier_group" in item:
+        out["tier_group"] = item["tier_group"]
+    return out
 
 
 def main():
@@ -250,7 +281,20 @@ def main():
             f"段ZG={idx_info['sc_zg']} ({idx_info['dist_sc']}%)"
         )
 
-    print(f"[2/3] 并发拉取并计算缠论结构（{args.workers} 线程）...")
+    # 扫描 ETF 观察池（统一走国内新浪源 + tick=0.001，避免场内 ETF 漏数据/复权异常）
+    print(f"[2/4] 扫描 ETF 观察池（共 {len(ETF_POOL)} 只，国内源=sina）...")
+    etf_results = []
+    for it in ETF_POOL:
+        er = analyze_one(
+            it, source="sina", pen=args.pen, max_dist=args.max_dist,
+            recent_days=args.recent_days, refresh=args.refresh, tick=0.001,
+        )
+        if "error" not in er:
+            etf_results.append(er)
+        else:
+            print(f"      [ETF 跳过] {it['name']} ({it['symbol']}): {er['error']}")
+
+    print(f"[3/4] 并发拉取并计算成分股缠论结构（{args.workers} 线程）...")
     t0 = time.time()
     results = []
     errors = []
@@ -278,7 +322,7 @@ def main():
         key=lambda x: abs(x["dist_pc"] if x["dist_pc"] is not None else 999),
     )
 
-    print(f"[3/3] 筛选完成：A档(近期三买) {len(tier_a)} 只 | B档(上方等回踩) {len(tier_b)} 只 | C档(贴沿待突破) {len(tier_c)} 只")
+    print(f"[4/4] 筛选完成：ETF {len(etf_results)} 只 | A档(近期三买) {len(tier_a)} 只 | B档(上方等回踩) {len(tier_b)} 只 | C档(贴沿待突破) {len(tier_c)} 只")
 
     def fmt_row(x):
         sc_s = f"{x['sc_zg']:.2f}({x['dist_sc']:+.1f}%)" if x["sc_zg"] is not None else "无"
@@ -287,12 +331,29 @@ def main():
         b3 = " / ".join(f"{b['level']}:{b['date']}({b['price']})" for b in x["recent_b3"]) or "-"
         return f"| {star}{x['name']} | {x['symbol']} | {x['close']:.2f} | {pc_s} | {sc_s} | {b3} |"
 
+    def fmt_etf_status(x):
+        if x["tier"] == "A":
+            return "A档:三买"
+        if x["tier"] == "B":
+            return "B档:★共振" if x["both_above"] else "B档:上方等回踩"
+        if x["tier"] == "C":
+            return "C档:贴沿待突破"
+        return "下跌/箱体内" if x["seg_dir"] == "down" else "区间震荡"
+
+    def fmt_etf_row(x):
+        sc_s = f"{x['sc_zg']:.3f}({x['dist_sc']:+.1f}%)" if x["sc_zg"] is not None else "无"
+        pc_s = f"{x['pc_zg']:.3f}({x['dist_pc']:+.1f}%)" if x["pc_zg"] is not None else "无"
+        amt = x.get("avg_amt_yi")
+        amt_s = f"{amt:.2f}亿" + ("⚠" if amt < 1.0 else "") if amt is not None else "-"
+        b3 = " / ".join(f"{b['level']}:{b['date']}({b['price']})" for b in x["recent_b3"]) or "-"
+        return f"| {x.get('tier_group','')} | {x['name']} | {x['symbol']} | {x['close']:.3f} | {amt_s} | {x['seg_dir']} | {pc_s} | {sc_s} | {fmt_etf_status(x)} | {b3} |"
+
     lines = [
         f"# 中证A500（000510.SH）日线「三买」扫描报告",
         f"",
         f"- 扫描时间：{datetime.datetime.now().strftime('%Y-%m-%d %H:%M')}",
-        f"- 样本数量：{len(results)} / {len(cons)} 只（失败 {len(errors)} 只）",
-        f"- 数据源：`{args.source}`（{'前复权' if args.source == 'yahoo' else '不复权，适合初筛；精看建议加 --source yahoo'}）｜ 成笔：`{'老笔' if args.pen == 'old' else '新笔'}`",
+        f"- 样本数量：ETF {len(etf_results)} 只 ｜ 成分股 {len(results)} / {len(cons)} 只（失败 {len(errors)} 只）",
+        f"- 数据源：ETF 统一 `sina`（国内源）｜ 成分股 `{args.source}`（{'前复权' if args.source == 'yahoo' else '不复权，适合初筛；精看建议加 --source yahoo'}）｜ 成笔：`{'老笔' if args.pen == 'old' else '新笔'}`",
     ]
     if "error" not in idx_info:
         lines.append(
@@ -301,6 +362,11 @@ def main():
             f"段中枢 `ZG={idx_info['sc_zg']}`（`{idx_info['dist_sc']}%`）"
         )
     lines += [
+        "",
+        f"## ETF 观察池（国内源 sina，{len(etf_results)} 只）",
+        "| 分组 | 名称 | 代码 | 收盘 | 20日均额 | 大段 | 笔ZG(距离) | 段ZG(距离) | 状态 | 近期三买 |",
+        "|---|---|---|---:|---:|---|---|---|---|---|",
+        *([fmt_etf_row(x) for x in etf_results] or ["| 暂无 | - | - | - | - | - | - | - | - | - |"]),
         "",
         f"## A 档：近 {args.recent_days} 天已触发「三买」（{len(tier_a)} 只）",
         "| 名称 | 代码 | 收盘 | 笔ZG(距离) | 段ZG(距离) | 三买记录 |",
@@ -317,7 +383,7 @@ def main():
         "|---|---|---:|---|---|---|",
         *([fmt_row(x) for x in tier_c] or ["| 暂无 | - | - | - | - | - |"]),
         "",
-        "> 提示：`★共振` 表示价格同时站在最新笔中枢与大线段中枢上沿 `ZG` 上方。以上仅作技术结构初筛，不构成投资建议。",
+        "> 提示：`★共振` 表示价格同时站在最新笔中枢与大线段中枢上沿 `ZG` 上方；ETF 成交额后带 `⚠` 表示近 20 日均额低于 1 亿元（注意盘中滑点/折溢价）。以上仅作技术结构初筛，不构成投资建议。",
     ]
 
     md_path = os.path.join(OUT, "a500_b3_report.md")
@@ -325,7 +391,10 @@ def main():
     with open(md_path, "w", encoding="utf-8") as f:
         f.write("\n".join(lines) + "\n")
     with open(json_path, "w", encoding="utf-8") as f:
-        json.dump({"index": idx_info, "tier_a": tier_a, "tier_b": tier_b, "tier_c": tier_c, "errors": errors}, f, ensure_ascii=False, indent=2)
+        json.dump(
+            {"index": idx_info, "etfs": etf_results, "tier_a": tier_a, "tier_b": tier_b, "tier_c": tier_c, "errors": errors},
+            f, ensure_ascii=False, indent=2,
+        )
 
     print(f"\n报告已保存：\n  - {md_path}\n  - {json_path}")
 
